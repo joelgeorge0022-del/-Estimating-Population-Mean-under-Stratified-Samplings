@@ -1,0 +1,130 @@
+# ============================================================
+# STRATIFIED SAMPLING – POPULATION MEAN (R SHINY APP)
+# Proportional, Neyman & Optimised Allocation
+# ============================================================
+
+library(shiny)
+library(ggplot2)
+library(dplyr)
+
+# ---------------- UI ----------------
+ui <- fluidPage(
+  
+  titlePanel("Stratified Sampling for Population Mean"),
+  
+  sidebarLayout(
+    sidebarPanel(
+      h4("General Parameters"),
+      
+      numericInput("L", "Number of Strata (L)", value = 3, min = 2),
+      numericInput("N", "Total Population Size (N)", value = 1000),
+      numericInput("sigma", "Overall Std Deviation (σ)", value = 15),
+      numericInput("error", "Allowable Error (d)", value = 2),
+      numericInput("z", "Z Value", value = 1.96),
+      
+      hr(),
+      h4("Cost & Time per Stratum"),
+      numericInput("cost", "Cost per Unit (₹)", value = 10),
+      numericInput("time", "Time per Unit (hours)", value = 0.2),
+      
+      actionButton("calc", "Run Sampling Design")
+    ),
+    
+    mainPanel(
+      h4("Computed Results"),
+      verbatimTextOutput("results"),
+      hr(),
+      h4("Experimental Design Plot"),
+      plotOutput("designPlot")
+    )
+  )
+)
+
+# ---------------- SERVER ----------------
+server <- function(input, output) {
+  
+  calc_values <- eventReactive(input$calc, {
+    
+    # Generate stratum sizes
+    set.seed(123)
+    Nh <- round(runif(input$L, 0.2, 0.5) * input$N)
+    Nh <- round(Nh / sum(Nh) * input$N)
+    
+    # Stratum standard deviations
+    Sh <- runif(input$L, 5, 20)
+    
+    # Total sample size (general formula)
+    n <- ceiling((input$z^2 * input$sigma^2) / input$error^2)
+    
+    # ---------------- ALLOCATIONS ----------------
+    
+    # Proportional Allocation
+    n_prop <- round(n * Nh / sum(Nh))
+    
+    # Neyman Allocation
+    n_neyman <- round(n * Nh * Sh / sum(Nh * Sh))
+    
+    # Optimised Allocation (Cost based)
+    ch <- rep(input$cost, input$L)
+    n_opt <- round(n * (Nh * Sh / sqrt(ch)) / sum(Nh * Sh / sqrt(ch)))
+    
+    # Approximate sampling bias
+    bias <- sum((Nh / input$N)^2 * Sh^2) / n
+    
+    # Expected cost & time
+    total_cost <- sum(n_opt) * input$cost
+    total_time <- sum(n_opt) * input$time
+    
+    data.frame(
+      Stratum = 1:input$L,
+      Nh = Nh,
+      Sh = round(Sh, 2),
+      Proportional = n_prop,
+      Neyman = n_neyman,
+      Optimised = n_opt
+    ) |> list(
+      table = _,
+      n = n,
+      bias = bias,
+      cost = total_cost,
+      time = total_time
+    )
+  })
+  
+  output$results <- renderText({
+    req(calc_values())
+    
+    paste(
+      "Total Sample Size (n):", calc_values()$n,
+      "\nApproximate Sampling Bias:", round(calc_values()$bias, 3),
+      "\nExpected Survey Cost (₹):", round(calc_values()$cost, 2),
+      "\nExpected Survey Time (hours):", round(calc_values()$time, 2),
+      "\n\nAllocation Table:\n",
+      capture.output(print(calc_values()$table))
+    )
+  })
+  
+  output$designPlot <- renderPlot({
+    req(calc_values())
+    
+    plot_data <- calc_values()$table |>
+      pivot_longer(cols = c(Proportional, Neyman, Optimised),
+                   names_to = "Method",
+                   values_to = "SampleSize")
+    
+    ggplot(plot_data,
+           aes(x = factor(Stratum),
+               y = SampleSize,
+               fill = Method)) +
+      geom_bar(stat = "identity", position = "dodge") +
+      labs(
+        title = "Stratified Sampling Allocation Design",
+        x = "Stratum",
+        y = "Sample Size"
+      ) +
+      theme_minimal()
+  })
+}
+
+# ---------------- RUN APP ----------------
+shinyApp(ui = ui, server = server)
